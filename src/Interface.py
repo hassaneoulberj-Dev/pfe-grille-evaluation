@@ -11,8 +11,25 @@ import mysql.connector
 from tkinter import messagebox
 from fpdf import FPDF
 import os
-import win32print
 import tempfile , sys
+import subprocess
+import datetime
+
+try:  # Impression directe disponible uniquement sous Windows (pywin32)
+    import win32print
+except ImportError:
+    win32print = None
+
+# Paramètres MySQL : surchargeables par variables d'environnement
+DB_HOST = os.environ.get("GRILLE_DB_HOST", "localhost")
+DB_PORT = int(os.environ.get("GRILLE_DB_PORT", "3306"))
+DB_NAME = os.environ.get("GRILLE_DB_NAME", "grille")
+
+# Valeurs initialisées avant la connexion, pour éviter une NameError
+# si l'utilisateur clique sur « Suivant » trop tôt.
+num_rows = 0
+enseignants = []
+date_effet = []
 
 
 # Set the appearance mode
@@ -234,21 +251,24 @@ def creer_page0(root):
         # Retrieve user input for database connection
         user = user_entry.get()
         password = password_entry.get()
-        database ="grille"  # Retrieve the database name
+        # Lire directement les menus : .set() ne déclenche pas leur callback,
+        # les valeurs par défaut affichées n'étaient donc jamais prises en compte.
+        grade, type_garde = option_menu1.get(), option_menu2.get()
 
+        conn = None
         try:
             # Connect to the MySQL database
-            conn = mysql.connector.connect(host='localhost', user=user, password=password, database=database)
+            conn = mysql.connector.connect(host=DB_HOST, port=DB_PORT, user=user,
+                                           password=password, database=DB_NAME)
             cursor = conn.cursor()
-
             # Calculer les lignes en fonction des choix de l'utilisateur
-            calculate_rows(selected_option1, selected_option2)
-
-            # Close the cursor and the connection
+            calculate_rows(grade, type_garde)
             cursor.close()
-            conn.close()
         except mysql.connector.Error as e:
             result_label.configure(text=f"Connection failed: {e}")
+        finally:
+            if conn is not None and conn.is_connected():
+                conn.close()
         
 
 
@@ -269,14 +289,15 @@ def creer_page0(root):
        global date_effet
      
        try:
-          # Exécuter la requête SQL directement sur la base de données MySQL
-          cursor.execute("SELECT COUNT(*) FROM enseignant WHERE grade = %s AND type_garde = %s", (grade, type_garde))
-          num_rows = cursor.fetchone()[0]
+          # Une seule requête triée : les listes enseignants et date_effet restent
+          # alignées (trois requêtes sans ORDER BY ne garantissaient pas le même ordre).
+          cursor.execute("SELECT id, nom, prenom, date_effet FROM enseignant "
+                         "WHERE grade = %s AND type_garde = %s ORDER BY id", (grade, type_garde))
+          rows = cursor.fetchall()
+          enseignants = [row[:3] for row in rows]
+          date_effet = [(row[3],) for row in rows]
+          num_rows = len(rows)
           result_label.configure(text=f"Result: {num_rows}")
-          cursor.execute("SELECT id, nom, prenom FROM enseignant WHERE grade = %s AND type_garde = %s", (grade, type_garde))
-          enseignants = cursor.fetchall()
-          cursor.execute("SELECT date_effet FROM enseignant WHERE grade = %s AND type_garde = %s", (grade, type_garde))
-          date_effet=cursor.fetchall()
  
        except Exception as e:
         result_label.configure(text=f"Query failed: {e}")
@@ -297,6 +318,11 @@ def creer_page0(root):
 
   # Function to handle the "Suivant" button click
     def suivant():
+        if num_rows == 0:
+            messagebox.showwarning("Aucun enseignant",
+                "Connectez-vous (Submit) et choisissez un grade et un type de passage "
+                "contenant au moins un enseignant.")
+            return
         page0.pack_forget()
         creer_page1(root,page0)
 
@@ -1608,7 +1634,8 @@ def Results(enseignants, date_effet):
         print(f'Total {i+1}: {total_score}')
 
     # Sort first by total_score in descending order, then by date_effet in descending order
-    total_scores8.sort(key=lambda x: (x[3], x[4]), reverse=True)
+    # Une date_effet NULL est classée en dernier au lieu de provoquer une TypeError.
+    total_scores8.sort(key=lambda x: (x[3], x[4] or datetime.date.min), reverse=True)
 
     # Extract (ID, NOM, PRENOM, total_score) tuples for the final result
     final_results = [(entry[0], entry[1], entry[2], entry[3]) for entry in total_scores8]
@@ -1737,25 +1764,17 @@ def final_page(root, enseignants):
     def print_pdf():
         try:
             with tempfile.NamedTemporaryFile(delete=False, suffix=".pdf") as tmp_pdf:
-                generate_pdf(total_scores8, tmp_pdf.name)
-                tmp_pdf.close()
-                printer_name = win32print.GetDefaultPrinter()
-                hPrinter = win32print.OpenPrinter(printer_name)
-                try:
-                    with open(tmp_pdf.name, 'rb') as f:
-                        pdf_data = f.read()
-                    # Configuration du document à imprimer
-                    doc_info = ("PDF Document", None, "RAW")
-                    job_id = win32print.StartDocPrinter(hPrinter, 1, doc_info)
-                    try:
-                        win32print.StartPagePrinter(hPrinter)
-                        win32print.WritePrinter(hPrinter, pdf_data)
-                        win32print.EndPagePrinter(hPrinter)
-                    finally:
-                        win32print.EndDocPrinter(hPrinter)
-                finally:
-                    win32print.ClosePrinter(hPrinter)
-                messagebox.showinfo("Succès", "PDF envoyé à l'imprimante par défaut")
+                pdf_path = tmp_pdf.name
+            generate_pdf(total_scores8, pdf_path)
+            if sys.platform == "win32":
+                # Confie l'impression à l'application PDF par défaut : l'envoi RAW
+                # des octets PDF ne fonctionne qu'avec les imprimantes compatibles PDF.
+                os.startfile(pdf_path, "print")
+                printer = win32print.GetDefaultPrinter() if win32print else "par défaut"
+                messagebox.showinfo("Succès", f"PDF envoyé à l'imprimante {printer}")
+            else:
+                subprocess.run(["lp", pdf_path], check=True)
+                messagebox.showinfo("Succès", "PDF envoyé à l'imprimante par défaut (lp)")
         except Exception as e:
             messagebox.showerror("Erreur", f"Erreur lors de l'impression du PDF : {e}")
 
