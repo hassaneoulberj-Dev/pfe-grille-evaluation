@@ -7,7 +7,7 @@ Application de bureau Python pour saisir des critères d’évaluation d’ensei
 - Connexion à une base MySQL locale et sélection par grade et type de passage.
 - Saisie de critères liés aux activités pédagogiques, à la recherche et aux responsabilités.
 - Calcul de scores et classement des enseignants.
-- Export des résultats en PDF et commande d’impression sous Windows.
+- Export des résultats en PDF et impression (Windows via l’application PDF par défaut, Linux/macOS via `lp`).
 
 ## Organisation
 
@@ -38,7 +38,9 @@ Le dossier `database/` contient la structure réelle (`schema.sql`) et les 13 li
 | type_garde | A to B, B to C ou C to D (orthographe attendue par le code) |
 | date_effet | Départage du classement |
 
-La structure et les types ont été confirmés sur la base d’origine. Les identifiants MySQL sont saisis dans l’interface. Sélectionner explicitement les deux menus avant de cliquer sur Submit, puis poursuivre avec Suivant après une connexion réussie.
+La structure et les types ont été confirmés sur la base d’origine. Les identifiants MySQL sont saisis dans l’interface. Choisir le grade et le type de passage, cliquer sur Submit, puis poursuivre avec Suivant après une connexion réussie (le bouton refuse d’avancer si aucun enseignant n’a été chargé).
+
+Le serveur et la base peuvent être changés sans modifier le code, avec les variables d’environnement `GRILLE_DB_HOST` (défaut `localhost`), `GRILLE_DB_PORT` (`3306`) et `GRILLE_DB_NAME` (`grille`).
 
 ### Importer la base sur un nouvel ordinateur
 
@@ -52,11 +54,19 @@ Pour une nouvelle installation, dans MySQL Workbench :
 4. Vérifier avec `SELECT COUNT(*) FROM grille.enseignant;` : résultat attendu, 13.
 5. Lancer l’application et saisir les identifiants MySQL de cet ordinateur. Aucun mot de passe n’est fourni dans le dépôt.
 
-Pour un premier essai, choisir explicitement `MCA` et `B to C`, puis Submit et Suivant : cette sélection contient un enseignant. Remplir toutes les cases, avec 0 pour les critères non applicables.
+Pour un premier essai, choisir `MCA` et `B to C`, puis Submit et Suivant : cette sélection contient un enseignant. Remplir toutes les cases, avec 0 pour les critères non applicables.
 
 ## État de cette version
 
-Le code original est conservé sans modification. Sa syntaxe a été vérifiée, mais le fonctionnement de l’interface, les calculs, l’export PDF et l’impression n’ont pas été validés. La connexion MySQL a été vérifiée. Le SQL exporté a été réimporté dans une table temporaire : les 13 lignes sont identiques à la source. La base existante n’a pas été modifiée. Une installation complète sur un autre ordinateur reste à tester.
+Corrections apportées au code original :
+
+- les valeurs affichées par défaut dans les menus sont désormais prises en compte (auparavant, Submit échouait si les menus n’avaient pas été changés) ;
+- une seule requête `ORDER BY id` charge les enseignants et leurs dates d’effet, qui restent ainsi alignés ;
+- « Suivant » est bloqué tant qu’aucun enseignant n’est chargé ;
+- une `date_effet` vide ne fait plus échouer le classement ;
+- `pywin32` n’est plus obligatoire hors Windows, et la connexion MySQL est toujours fermée.
+
+Sa syntaxe a été vérifiée, mais le fonctionnement de l’interface, les calculs, l’export PDF et l’impression n’ont pas été validés. La connexion MySQL a été vérifiée. Le SQL exporté a été réimporté dans une table temporaire : les 13 lignes sont identiques à la source. La base existante n’a pas été modifiée. Une installation complète sur un autre ordinateur reste à tester.
 
 ## À compléter avant diffusion
 
